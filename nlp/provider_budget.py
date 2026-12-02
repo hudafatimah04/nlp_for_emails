@@ -37,6 +37,7 @@ class ProviderBudget:
             raise LLMExtractionError("LLM_PROVIDER must be auto, gemini or groq.")
         self.max_attempts = max_attempts
         self._total = total
+        self._command_used = 0
         self._clock = clock
         self._cooldown = _limit("LLM_PROVIDER_COOLDOWN_SECONDS", 60)
         active = PROVIDERS if self.mode == "auto" else (self.mode,)
@@ -58,7 +59,16 @@ class ProviderBudget:
         """Count unused command capacity, including providers temporarily cooling down."""
         providers = PROVIDERS if self.mode == "auto" else (self.mode,)
         capacity = sum(self._caps[provider] - self._used[provider] for provider in providers)
-        return capacity if self._total is None else min(capacity, self._total - sum(self._used.values()))
+        return capacity if self._total is None else min(capacity, self._total - self._command_used)
+
+    @property
+    def command_exhausted(self) -> bool:
+        """Return whether an explicit command-wide cap has been consumed."""
+        return self._total is not None and self._command_used >= self._total
+
+    def start_poll(self) -> None:
+        """Reset the poll allowance while preserving rate history and cooldowns."""
+        self._used = dict.fromkeys(self._used, 0)
 
     def capacity(self, provider: str) -> int:
         """Count currently usable attempts within all local limits."""
@@ -86,6 +96,7 @@ class ProviderBudget:
         if not self.available(provider):
             raise LLMExtractionError(f"{provider} request budget or cooldown prevents this attempt.")
         self._used[provider] += 1
+        self._command_used += 1
         self._requests[provider].append(self._clock())
 
     def cool_down(self, provider: str) -> None:

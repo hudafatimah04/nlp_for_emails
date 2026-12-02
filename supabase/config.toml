@@ -1,0 +1,3 @@
+# Merge this function setting into the deployment project's Supabase config.
+[functions.nlp-ingest]
+verify_jwt = false

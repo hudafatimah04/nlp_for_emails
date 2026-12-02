@@ -7,7 +7,7 @@ import re
 import sys
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from time import sleep
+from time import sleep, time
 from typing import Any
 
 from googleapiclient.discovery import Resource
@@ -277,26 +277,31 @@ def _run_command(args: argparse.Namespace, budget: ProviderBudget) -> int:
         "opportunities_already_delivered", "rejected_not_sent",
     ), 0)
     poll_failed = stop = False
+    query = {"query_extra": f"after:{int(time())}"} if args.new_only else {}
     try:
         service = get_gmail_service()
         while True:
             try:
                 message_ids = [args.message_id] if args.message_id else list_message_ids(
-                    service, settings.ALLOWED_SENDERS, args.max,
+                    service, settings.ALLOWED_SENDERS, args.max, **query,
                 )
             except Exception:
                 print("Could not poll the Gmail inbox.", file=sys.stderr)
                 poll_failed = True
             else:
+                if args.new_only:
+                    print(json.dumps({"watch_poll": "ok", "matched_messages": len(message_ids),
+                                      "interval_seconds": args.interval}))
                 for message_id in message_ids:
                     result = _run_email(service, message_id, args, budget)
                     _report_run_email(message_id, result, tally, args.dry_run)
                     stop = result.get("stop_llm_requests", False)
                     if stop or not budget.remaining:
                         break
-            if stop or not budget.remaining or not args.watch:
+            if stop or budget.command_exhausted or not args.watch:
                 break
             sleep(args.interval)
+            budget.start_poll()
     except KeyboardInterrupt:
         print("Run stopped.")
     except Exception:
@@ -341,7 +346,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--reprocess", action="store_true", help="Reprocess emails without resending delivered records.")
     run.add_argument("--dry-run", action="store_true", help="Report actions without writing JSON or handing off.")
     run.add_argument("--watch", action="store_true", help="Poll until interrupted.")
-    run.add_argument("--interval", type=int, help="Polling interval in seconds (default 60 if unset).")
+    run.add_argument("--new-only", action="store_true", help="In watch mode, only search for mail arriving after startup.")
+    run.add_argument("--interval", type=int, help="Polling interval in seconds (default 120 if unset).")
     for command in (classify, fields, build, run):
         command.add_argument("--llm-limit", "--gemini-limit", type=int,
                              help="Optional total LLM API attempts across providers per command.")
@@ -362,10 +368,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.max < 1:
         parser.error("--max must be a positive integer")
     if args.command == "run":
+        if args.new_only and (not args.watch or args.reprocess):
+            parser.error("--new-only requires --watch and cannot be combined with --reprocess")
         if args.message_id and (args.watch or not re.fullmatch(r"[A-Za-z0-9_-]+", args.message_id)):
             parser.error("--message-id requires a valid Gmail message ID and cannot be combined with --watch")
         if args.interval is None:
-            args.interval = settings.POLL_INTERVAL_SECONDS if settings.POLL_INTERVAL_SECONDS is not None else 60
+            args.interval = settings.POLL_INTERVAL_SECONDS if settings.POLL_INTERVAL_SECONDS is not None else 120
         if args.watch and args.interval < 1:
             parser.error("--interval must be positive when watching")
         return _run_command(args, budget)

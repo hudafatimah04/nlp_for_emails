@@ -23,3 +23,5 @@ BACKEND_API_URL = os.getenv("BACKEND_API_URL") or None
 BACKEND_MODE = os.getenv("BACKEND_MODE") or "mock"
 BACKEND_OUTBOX_DIR = os.getenv("BACKEND_OUTBOX_DIR") or "backend_outbox"
 BACKEND_API_TOKEN = os.getenv("BACKEND_API_TOKEN") or None
+
+BACKEND_ATTACHMENT_UPLOAD = os.getenv("BACKEND_ATTACHMENT_UPLOAD", "").lower() == "true"

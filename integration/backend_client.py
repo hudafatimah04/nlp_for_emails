@@ -1,6 +1,8 @@
 """Send a validated opportunity to a mock outbox or a backend REST API."""
 
+import json
 import re
+from contextlib import ExitStack
 from pathlib import Path
 from time import sleep
 from typing import Any, TypedDict
@@ -9,9 +11,11 @@ import requests
 
 from config import settings
 from output.local_json import write_json_file
+from storage.runtime_storage import ROOT
 
 _RETRYABLE_STATUSES = {429, 500, 502, 503}
 _BACKOFF = (1, 2)
+_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 
 
 class HandoffResult(TypedDict):
@@ -51,22 +55,20 @@ def _write_outbox(payload: dict[str, Any], key: str) -> HandoffResult:
 def _post(payload: dict[str, Any], key: str) -> HandoffResult:
     if not settings.BACKEND_API_URL:
         return _result("http", error="backend_url_missing")
-    headers = {"Content-Type": "application/json", "Idempotency-Key": key}
+    headers = {"Idempotency-Key": key}
     if settings.BACKEND_API_TOKEN:
         headers["Authorization"] = f"Bearer {settings.BACKEND_API_TOKEN}"
 
     # Remote deduplication using Idempotency-Key is PENDING CONFIRMATION.
     for attempt in range(len(_BACKOFF) + 1):
         try:
-            response = requests.post(
-                settings.BACKEND_API_URL, json=payload, headers=headers,
-                # Supply an explicit no-op auth handler so redirects and .netrc cannot add credentials.
-                timeout=10, allow_redirects=False, auth=lambda request: request,
-            )
+            response = _post_request(payload, key, headers)
         except requests.ConnectionError:
             failure = "backend_connection_failed"
         except requests.RequestException:
             return _result("http", error="backend_request_failed")
+        except (OSError, ValueError):
+            return _result("http", error="attachment_upload_input_invalid", permanent=True)
         else:
             status = response.status_code
             if 200 <= status < 300:
@@ -80,6 +82,45 @@ def _post(payload: dict[str, Any], key: str) -> HandoffResult:
         if attempt < len(_BACKOFF):
             sleep(_BACKOFF[attempt])
     return _result("http", error=failure)
+
+
+def _post_request(payload: dict[str, Any], key: str, headers: dict[str, str]) -> requests.Response:
+    """Send either the original JSON contract or JSON plus managed originals."""
+    options = {"allow_redirects": False, "auth": lambda request: request}
+    if "_local_attachments" not in payload:
+        return requests.post(settings.BACKEND_API_URL, json=payload,
+                             headers={**headers, "Content-Type": "application/json"},
+                             timeout=10, **options)
+    attachments = payload["_local_attachments"]
+    clean = {field: value for field, value in payload.items() if field != "_local_attachments"}
+    source = clean["source"].copy()
+    clean["source"] = source
+    primary_path = source.pop("attachment_storage_path", None)
+    source["attachment_storage_path"] = None
+    manifest, files = [], []
+    total = 0
+    message_id = key.split(":")[0]
+    with ExitStack() as stack:
+        for number, attachment in enumerate(attachments):
+            raw_path = Path(attachment["storage_path"])
+            path = raw_path.resolve(strict=True)
+            parts = path.relative_to(ROOT.resolve()).parts
+            if (raw_path != path or len(parts) != 3 or not parts[0].startswith("job-")
+                    or parts[1] != message_id or not path.is_file()):
+                raise ValueError("Invalid managed attachment.")
+            total += path.stat().st_size
+            if total > _MAX_ATTACHMENT_BYTES or len(attachments) > 10:
+                raise ValueError("Attachment upload is too large.")
+            field = f"file_{number}"
+            files.append((field, (path.name, stack.enter_context(path.open("rb")), "application/octet-stream")))
+            manifest.append({
+                "field": field, "filename": attachment["filename"] or path.name,
+                "file_type": attachment["file_type"], "extraction_status": attachment["extraction_status"],
+                "primary": str(raw_path) == primary_path,
+            })
+        # Use a multipart JSON part even when the email has no attachments.
+        files.insert(0, ("payload", (None, json.dumps({"record": clean, "attachments": manifest}))))
+        return requests.post(settings.BACKEND_API_URL, files=files, headers=headers, timeout=90, **options)
 
 
 def send_opportunity(final_json: dict[str, Any], idempotency_key: str) -> HandoffResult:

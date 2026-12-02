@@ -95,9 +95,10 @@ def process_email(
             if not dry_run:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 services.write_file(path, payload, True)
-            records.append((key, payload, summary))
+            attachments = list(record.get("source", {}).get("attachments", {}).values())
+            records.append((key, payload, summary, attachments))
 
-        for key, payload, summary in records:
+        for key, payload, summary, attachments in records:
             if summary["status"] == "rejected":
                 summary.update(error="rejected_not_sent", action="rejected_not_sent")
                 continue
@@ -115,7 +116,11 @@ def process_email(
                 summary["action"] = "would_handoff"
                 continue
 
-            handoff = services.send(payload, key)
+            handoff_payload = (
+                {**payload, "_local_attachments": attachments}
+                if mode == "http" and settings.BACKEND_ATTACHMENT_UPLOAD else payload
+            )
+            handoff = services.send(handoff_payload, key)
             if handoff["accepted"]:
                 summary.update(handed_off=True, action="handed_off")
                 # A crash between remote acceptance and this local write can cause a duplicate on retry.
