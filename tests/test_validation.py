@@ -68,6 +68,8 @@ def test_prd_fixture_field_values_with_unstated_optional_fields():
         "deadline": "2026-12-15",
         "start_date": "2026-12-20",
         "end_date": "2026-12-22",
+        "start_time": None,
+        "end_time": None,
         "location": None,
         "registration_link": None,
         "fee": None,
@@ -275,3 +277,23 @@ def test_control_characters_make_title_invalid(ready_record):
     assert result["status"] == "rejected"
     assert result["opportunity"]["title"] is None
     assert result["errors"][0]["code"] == "invalid_title"
+
+
+def test_event_schedule_survives_validation_and_formatting(ready_record):
+    from output.json_formatter import format_opportunity
+
+    schedule = {"start_time": "14:30:00", "end_time": "16:30:00"}
+    ready_record["opportunity"].update(schedule, type="Event")
+    ready_record["processing"]["classification"] = "Event"
+    validated = validate_opportunity(ready_record, REFERENCE_DATE)
+    result = format_opportunity(validated, {}, None)
+    assert result["schema_version"] == "1.0"
+    assert result["processing"]["status"] == "ready"
+    assert {field: result["opportunity"][field] for field in schedule} == schedule
+
+
+def test_invalid_optional_schedule_is_cleared(ready_record):
+    ready_record["opportunity"].update(start_time="24:01:00")
+    validated = validate_opportunity(ready_record, REFERENCE_DATE)
+    assert validated["opportunity"]["start_time"] is None
+    assert {"invalid_time"} <= {issue["code"] for issue in validated["warnings"]}

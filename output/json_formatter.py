@@ -6,6 +6,7 @@ from typing import Any
 SCHEMA_VERSION = "1.0"
 _OPPORTUNITY_FIELDS = (
     "type", "title", "description", "organizer", "deadline", "start_date", "end_date",
+    "start_time", "end_time",
     "location", "registration_link", "fee", "team_based",
 )
 _ELIGIBILITY_FIELDS = ("min_year", "max_year", "min_cgpa", "department_scope", "eligible_departments")

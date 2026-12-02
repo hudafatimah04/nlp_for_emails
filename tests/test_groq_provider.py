@@ -91,7 +91,7 @@ def test_text_only_and_strict_schema(offline_groq, monkeypatch):
     assert schema["properties"]["opportunities"]["maxItems"] == 1
     assert "VisualEvidence" not in schema["$defs"]
     claim_fields = schema["$defs"]["Claims"]
-    assert len(claim_fields["required"]) == 15
+    assert len(claim_fields["required"]) == 17
     assert set(claim_fields["required"]) == set(FIELD_TYPES)
     assert schema["$defs"]["TextEvidence"]["properties"]["source_id"]["enum"] == ["email_subject", "email_body"]
     types = {}

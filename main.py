@@ -5,7 +5,7 @@ import json
 import logging
 import re
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from time import sleep, time
 from typing import Any
@@ -136,13 +136,20 @@ def _opportunity_inputs(
 
 def _build_units(
     service: Resource, message_id: str, message: dict[str, Any], budget: ProviderBudget,
+    trace: Callable[[str], None] | None = None,
 ) -> tuple[list[tuple[dict[str, Any], dict[str, Any] | None]], bool]:
+    if trace:
+        trace(f"Reading email inputs and {len(message['attachments'])} attachment(s).")
     attachments, metadata, incomplete = _attachment_inputs(service, message_id, message)
+    if trace:
+        visuals = sum(item.visual is not None for item in attachments)
+        trace(f"Prepared {len(attachments)} attachment(s), {visuals} with original visuals.")
     opportunities = extract_opportunities(
         message["subject"], message["body_text"], sender=message.get("sender_email"), message_id=message_id,
         received_at=message.get("received_at"),
         attachments=attachments,
         max_attempts=budget.max_attempts, budget=budget,
+        **({"trace": trace} if trace else {}),
     )
     units = []
     for opportunity in opportunities:
@@ -211,16 +218,41 @@ def _build_json_email(
     return not incomplete
 
 
+def _print_progress(message: str) -> None:
+    print(f"[NLP] {message}", flush=True)
+
+
+def _print_preview(payload: dict[str, Any]) -> None:
+    """Print the final payload without email bodies or quoted conflict excerpts."""
+    source = {key: value for key, value in payload["source"].items() if key != "email_body"}
+    processing = {
+        **payload["processing"],
+        "conflicts": [
+            {**conflict, "candidates": [
+                {key: value for key, value in candidate.items() if key != "span"}
+                for candidate in conflict["candidates"]
+            ]}
+            for conflict in payload["processing"]["conflicts"]
+        ],
+    }
+    print(json.dumps({**payload, "source": source, "processing": processing}, indent=2), flush=True)
+
+
 def _run_email(service: Resource, message_id: str, args: argparse.Namespace, budget: ProviderBudget) -> dict[str, Any]:
+    trace = _print_progress if args.show_progress else None
     try:
         if not args.reprocess and is_processed(message_id, None):
             return {"outcome": "processed", "skipped": True, "opportunities": [], "warnings": []}
         if args.reprocess and not args.dry_run:
             # Clear the Gmail marker even when fetching this explicit retry later fails.
             clear_processed(message_id, None)
+        if trace:
+            trace("Fetching the selected Gmail message.")
         message = parse_message(get_message(service, message_id), include_attachment_data=True)
         services = PipelineServices(
-            build_units=lambda parsed: _build_units(service, message_id, parsed, budget),
+            build_units=lambda parsed: _build_units(service, message_id, parsed, budget, trace),
+            trace=trace,
+            show_record=_print_preview if args.print_json else None,
             out_dir=args.out_dir,
             include_body=args.include_body,
             check_processed=is_processed,
@@ -279,7 +311,17 @@ def _run_command(args: argparse.Namespace, budget: ProviderBudget) -> int:
     poll_failed = stop = False
     query = {"query_extra": f"after:{int(time())}"} if args.new_only else {}
     try:
+        if args.show_progress:
+            _print_progress("Connecting to Gmail.")
         service = get_gmail_service()
+        if args.show_progress:
+            delivery = "dry run (no handoff)" if args.dry_run else f"{settings.BACKEND_MODE} handoff"
+            if args.watch:
+                scope = "new mail only" if args.new_only else "matching inbox mail"
+                _print_progress(f"Watcher started. Checking every {args.interval} seconds ({scope}; {delivery}).")
+            else:
+                scope = "Single-email run" if args.message_id else f"Batch run (up to {args.max} messages)"
+                _print_progress(f"{scope} started. Mode: {delivery}.")
         while True:
             try:
                 message_ids = [args.message_id] if args.message_id else list_message_ids(
@@ -289,7 +331,9 @@ def _run_command(args: argparse.Namespace, budget: ProviderBudget) -> int:
                 print("Could not poll the Gmail inbox.", file=sys.stderr)
                 poll_failed = True
             else:
-                if args.new_only:
+                if args.show_progress and args.watch:
+                    _print_progress(f"Gmail checked: {len(message_ids)} matching message(s).")
+                elif args.new_only:
                     print(json.dumps({"watch_poll": "ok", "matched_messages": len(message_ids),
                                       "interval_seconds": args.interval}))
                 for message_id in message_ids:
@@ -300,6 +344,8 @@ def _run_command(args: argparse.Namespace, budget: ProviderBudget) -> int:
                         break
             if stop or budget.command_exhausted or not args.watch:
                 break
+            if args.show_progress:
+                _print_progress(f"Waiting {args.interval} seconds before checking Gmail again...")
             sleep(args.interval)
             budget.start_poll()
     except KeyboardInterrupt:
@@ -345,6 +391,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--include-body", action="store_true", help="Include the email body in the JSON payload.")
     run.add_argument("--reprocess", action="store_true", help="Reprocess emails without resending delivered records.")
     run.add_argument("--dry-run", action="store_true", help="Report actions without writing JSON or handing off.")
+    run.add_argument("--show-progress", action="store_true", help="Show short terminal progress messages.")
+    run.add_argument("--print-json", action="store_true", help="Print formatted JSON without email bodies or quoted conflict excerpts.")
     run.add_argument("--watch", action="store_true", help="Poll until interrupted.")
     run.add_argument("--new-only", action="store_true", help="In watch mode, only search for mail arriving after startup.")
     run.add_argument("--interval", type=int, help="Polling interval in seconds (default 120 if unset).")
@@ -429,7 +477,10 @@ if __name__ == "__main__":
     for name in ("nlp.llm_extractor", "nlp.groq_provider"):
         telemetry = logging.getLogger(name)
         telemetry.setLevel(logging.INFO)
-        telemetry.addHandler(logging.StreamHandler())
+        console = logging.StreamHandler()
+        if "--show-progress" in sys.argv:
+            console.setLevel(logging.WARNING)
+        telemetry.addHandler(console)
         telemetry.propagate = False
     if len(sys.argv) > 1 and sys.argv[1] in {"run", "classify", "build-json", "extract-fields"}:
         with processing_logs():

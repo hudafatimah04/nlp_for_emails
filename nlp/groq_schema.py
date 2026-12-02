@@ -10,6 +10,7 @@ from nlp.llm_errors import GroqExtractionError
 FIELD_TYPES = {
     "title": str, "description": str, "organizer": str,
     "deadline": str, "start_date": str, "end_date": str,
+    "start_time": str, "end_time": str,
     "location": str, "registration_link": str, "fee": float, "team_based": bool,
     "min_year": int, "max_year": int, "min_cgpa": float,
     "department_scope": Literal["ALL", "SPECIFIC"], "eligible_departments": list[str],

@@ -42,6 +42,7 @@ def inbox(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "BACKEND_API_URL", "https://example.invalid/opportunities")
     monkeypatch.setattr(settings, "BACKEND_MODE", "mock")
     monkeypatch.setattr(settings, "BACKEND_API_TOKEN", None)
+    monkeypatch.setattr(settings, "BACKEND_ATTACHMENT_UPLOAD", False)
     monkeypatch.setattr(settings, "ATTACHMENT_DIR", str(tmp_path / "attachments"))
     monkeypatch.setattr(settings, "ALLOWED_SENDERS", [])
     docs = {
@@ -468,3 +469,18 @@ def test_auto_provider_failures_leave_message_unprocessed(inbox, tmp_path, monke
     assert not is_processed("synthetic-email", None)
     assert not is_delivered("synthetic-email:1", "mock")
     assert not (tmp_path / "outbox").exists()
+
+
+def test_demo_output_shows_progress_and_pretty_json_without_body(inbox, tmp_path, capsys):
+    assert cli.main([*run_args(tmp_path), "--show-progress", "--print-json", "--include-body"]) == 0
+    output = capsys.readouterr().out
+    assert "Batch run (up to 10 messages) started. Mode: mock handoff." in output
+    assert "Fetching the selected Gmail message" in output
+    assert "Calling Gemini" in output
+    assert "Validated JSON: ready." in output
+    assert "Sending ready JSON to mock outbox" in output
+    assert "Handoff accepted" in output
+    start = output.index('{\n  "schema_version"')
+    payload, _ = json.JSONDecoder().raw_decode(output[start:])
+    assert payload["schema_version"] == "1.0"
+    assert "email_body" not in payload["source"]

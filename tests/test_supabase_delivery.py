@@ -86,7 +86,10 @@ def test_new_only_watcher_sees_later_message_without_fetching_history(inbox, tmp
     poll.side_effect = search
     monkeypatch.setattr(cli, "sleep", sleep_once)
     monkeypatch.setattr(cli, "time", lambda: 12345)
-    assert cli.main([*run_args(tmp_path), "--watch", "--new-only"]) == 0
+    assert cli.main([*run_args(tmp_path), "--watch", "--new-only", "--show-progress", "--interval", "120"]) == 0
     assert observed == ["after:12345", "after:12345"]
     assert [call.args[1] for call in fetch.call_args_list] == [incoming]
-    assert '"not_an_opportunity": 1' in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert output.count("Watcher started.") == 1
+    assert "Checking every 120 seconds (new mail only; mock handoff)" in output
+    assert '"not_an_opportunity": 1' in output

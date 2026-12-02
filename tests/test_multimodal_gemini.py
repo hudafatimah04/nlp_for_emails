@@ -62,17 +62,20 @@ def test_mixed_media_in_one_serialized_sdk_request(tmp_path, monkeypatch):
     ]
     assert payload["generationConfig"]["responseMimeType"] == "application/json"
     assert payload["generationConfig"]["responseJsonSchema"]
-    assert "transcription mistake" in payload["systemInstruction"]["parts"][0]["text"]
+    assert "OCR and a readable" in payload["systemInstruction"]["parts"][0]["text"]
 
 
 def test_visual_value_can_correct_ocr_without_faking_line_evidence(tmp_path):
     poster = attachment(image(tmp_path / "poster.jpeg"), "Round O1 on 2Oth Sept")
+    progress = []
     record, = extract_opportunities("Synthetic Hackathon", None, attachments=[poster], client=client_for(candidate(
         "Hackathon", ref("Synthetic Hackathon", source="email_subject"),
         claim("title", "Synthetic Hackathon", ref("Synthetic Hackathon", source="email_subject")),
         claim("start_date", "2030-09-20", visual("attachment_1", "Round 01 on 20th Sept 2030")),
         sources=["email_subject", "attachment_1"],
-    )))
+    )), trace=progress.append)
+    assert "1 image(s) and 0 PDF(s)" in progress[0]
+    assert "1 resolved field(s) cite a visual" in progress[-1]
     assert record["opportunity"]["start_date"] == "2030-09-20"
     assert record["processing"]["conflicts"] == []
     assert not record["processing"]["requires_review"]

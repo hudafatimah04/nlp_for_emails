@@ -51,6 +51,7 @@ logger = logging.getLogger(__name__)
 Category = Literal["Hackathon", "Internship", "Event"]
 OpportunityField = Literal[
     "title", "description", "organizer", "deadline", "start_date", "end_date",
+    "start_time", "end_time",
     "location", "registration_link", "fee", "team_based",
 ]
 EligibilityField = Literal["min_year", "max_year", "min_cgpa", "department_scope", "eligible_departments"]
@@ -431,6 +432,7 @@ def extract_opportunities(
     before_attempt: Callable[[], None] | None = None,
     on_rejected_claim: Callable[[dict[str, Any]], None] | None = None,
     budget: ProviderBudget | None = None,
+    trace: Callable[[str], None] | None = None,
 ) -> list[dict[str, Any]]:
     """Return zero or one evidence-backed record, or raise an extraction error."""
     if type(max_attempts) is not int or not 1 <= max_attempts <= 3:
@@ -486,6 +488,9 @@ def extract_opportunities(
             if before_attempt is not None:
                 before_attempt()
             budget.consume(selected)
+            if trace and selected == "gemini":
+                images = sum(item.page_count is None for item in media.values())
+                trace(f"Calling Gemini ({selected_model}) with {images} image(s) and {len(media) - images} PDF(s).")
 
         if selected == "gemini":
             selected_model = model or os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
@@ -493,7 +498,8 @@ def extract_opportunities(
         else:
             selected_model = model if selected_provider == "groq" else None
             selected_model = selected_model or os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL
-            text = request_groq(selected_model, content, media, timeout, attempts, reserve)
+            text = request_groq(selected_model, content, media, timeout, attempts, reserve,
+                                **({"trace": trace} if trace else {}))
             response = _parse_response(text, "groq")
         try:
             records = [_record(item, sources, metadata, media, omitted_body_lines, on_rejected_claim)
@@ -502,6 +508,12 @@ def extract_opportunities(
             if selected == "groq":
                 raise GroqExtractionError(str(error)) from None
             raise
+        if trace:
+            visual_citations = sum(
+                item.get("kind") == "visual" for record in records for item in record["evidence"].values()
+            )
+            trace(f"{selected.capitalize()} returned {len(records)} opportunity record(s). "
+                  f"{visual_citations} resolved field(s) cite a visual.")
         logger.info(
             "extraction_completed message_id=%r provider=%s model=%r opportunities=%d",
             message_id, selected, selected_model, len(records),
@@ -520,6 +532,8 @@ def extract_opportunities(
             raise
         except (GeminiUnavailableError, GeminiQuotaError, GeminiResponseError, GeminiUnsupportedInputError) as error:
             failures.append(str(error))
+            if trace:
+                trace("Gemini could not complete extraction. Checking Groq fallback.")
             if isinstance(error, (GeminiUnavailableError, GeminiQuotaError)):
                 budget.cool_down("gemini")
     else:

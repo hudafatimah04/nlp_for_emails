@@ -41,6 +41,8 @@ class PipelineServices:
     save_delivery: Callable[[str, str, str | None], None] = record_delivery
     send: Callable[[Record, str], HandoffResult] = send_opportunity
     write_file: Callable[[Path, Record, bool], bool] = write_json_file
+    trace: Callable[[str], None] | None = None
+    show_record: Callable[[Record], None] | None = None
 
 
 def _attachment_order(attachment: Record) -> tuple[str, str, str, str]:
@@ -83,6 +85,10 @@ def process_email(
         for index, (record, attachment) in enumerate(sorted(units, key=lambda unit: unit[1] is not None), 1):
             payload = format_local_record(record, message, attachment, include_body=services.include_body)
             status = payload["processing"]["status"]
+            if services.trace:
+                services.trace(f"Validated JSON: {status}.")
+            if services.show_record:
+                services.show_record(payload)
             folder = services.out_dir / "rejected" if status == "rejected" else services.out_dir
             path = folder / f"{message_id}__{index}.json"
             key = f"{message_id}:{index}"
@@ -120,7 +126,13 @@ def process_email(
                 {**payload, "_local_attachments": attachments}
                 if mode == "http" and settings.BACKEND_ATTACHMENT_UPLOAD else payload
             )
+            if services.trace:
+                destination = "backend API" if mode == "http" else "mock outbox"
+                files = len(attachments) if mode == "http" and settings.BACKEND_ATTACHMENT_UPLOAD else 0
+                services.trace(f"Sending ready JSON to {destination} with {files} file(s).")
             handoff = services.send(handoff_payload, key)
+            if services.trace:
+                services.trace("Handoff accepted." if handoff["accepted"] else "Handoff failed.")
             if handoff["accepted"]:
                 summary.update(handed_off=True, action="handed_off")
                 # A crash between remote acceptance and this local write can cause a duplicate on retry.
@@ -133,6 +145,8 @@ def process_email(
                 result["retryable_error"] |= not permanent
 
         if result["error"] is None:
+            if services.trace and not units:
+                services.trace("Classified as Other. No opportunity JSON to deliver.")
             outcome = "processed" if units else "not_an_opportunity"
             if not dry_run:
                 services.save_processed(message_id, header, outcome)

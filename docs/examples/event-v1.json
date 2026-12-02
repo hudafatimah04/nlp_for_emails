@@ -8,6 +8,8 @@
     "deadline": "2027-05-01",
     "start_date": "2027-06-01",
     "end_date": "2027-06-01",
+    "start_time": "14:30:00",
+    "end_time": "16:30:00",
     "location": null,
     "registration_link": "https://example.org/event/register",
     "fee": null,
@@ -78,6 +80,14 @@
     "end_date": {
       "source": "email",
       "line_number": 7
+    },
+    "start_time": {
+      "source": "email",
+      "line_number": 8
+    },
+    "end_time": {
+      "source": "email",
+      "line_number": 8
     },
     "registration_link": {
       "source": "email",

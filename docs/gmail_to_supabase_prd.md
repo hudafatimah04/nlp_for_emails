@@ -14,7 +14,7 @@ The pipeline owns inbox selection, attachment processing, semantic extraction, e
 2. **Prepare the input.** Parse the subject, body, and attachment metadata. Clean recognizable forwarding headers while preserving corrections, opportunity content, and original citation line numbers. Extract selectable PDF and DOCX text locally. Use Tesseract for images and scanned pages, and apply limits when extracting supported ZIP contents. Preserve the original files.
 3. **Classify and extract.** In auto mode, send the cleaned email, supporting text and supported visual originals together to Gemini (`gemini-3.5-flash-lite`). On an eligible provider, quota, timeout, input-limit or structured-response failure, try Groq (`qwen/qwen3.8-27b`). Groq renders supported PDF pages for visual input under its limits. The system must not combine answers from different models. A valid result with optional gaps is not a fallback trigger.
 4. **Check the result.** Recognize Hackathon, Internship, Event or Other. Produce at most one opportunity per email. Check evidence within its cited source. Preserve conflicts and leave unsupported optional values null. Validate required fields, formats, ranges and basic date order. Past dates alone are neither a rejection nor a reason for review.
-5. **Deliver.** Save the version 1.0 JSON locally. Send only complete, ready opportunities and their supported original attachments to the authenticated Supabase Edge Function. Record a successful handoff locally. New opportunity rows are stored as drafts. The website decides whether to publish.
+5. **Deliver.** Save the version 1.0 JSON locally. Send only complete, ready opportunities and their supported original attachments to the authenticated Supabase Edge Function. Record a successful handoff locally. New ready opportunities are stored as published. The website controls expiry and display.
 
 Entry point: [main.py](../main.py). Provider prompts and extraction: [nlp/](../nlp/). Deployment and operational steps: [Supabase integration guide](supabase_ingestion.md).
 
@@ -44,7 +44,7 @@ See the [complete synthetic Event JSON](examples/event-v1.json) and [team handof
 | Destination | What it stores |
 | --- | --- |
 | `source_emails` | Gmail source ID and email metadata. |
-| `opportunities` | Opportunity details and draft status. |
+| `opportunities` | Opportunity details, local IST start and end times, and publication status. |
 | `eligibility_criteria`, `eligibility_departments` | Eligibility fields and links to supported department codes. |
 | `attachments` | Original filename and type, cloud object path, and extraction status. Attachments belong to the source email. A cited primary attachment can also be linked directly to the opportunity. |
 | Private `opportunity-attachments` bucket | Original file bytes. Use the stored cloud path to locate the file and the original filename to name the download. |
@@ -60,9 +60,9 @@ Gmail uses account-specific read-only OAuth. Model API keys and the ingestion be
 | Selected internship email with a scanned PDF | Ready Internship becomes a Supabase draft with eligibility and the original PDF. | Passed live. |
 | Selected hackathon email with a JPEG | Ready Hackathon becomes a draft and the JPEG is stored against its source email. | Passed live. No direct primary attachment was selected in that run. |
 | Library announcement | Other, with no opportunity JSON or Supabase row. | Passed live. |
-| Repeat delivery | Same email reuses the existing draft instead of creating another opportunity. | Passed in a rolled-back live database transaction. Full HTTP replay remains unverified. |
+| Repeat delivery | Same email reuses the existing opportunity instead of creating another opportunity. | Passed in a rolled-back live database transaction. Full HTTP replay remains unverified. |
 | Polling while idle | Successful inbox checks continue without LLM calls for an empty match set. | Passed live at 120-second intervals. |
-| New allowed-sender email arrives during polling | Watcher discovers it, extracts the opportunity automatically, uploads the attachment, and creates one draft. | Covered offline with mocks for detection and processing. Full live test pending. |
+| New allowed-sender email arrives during polling | Watcher discovers it, extracts the opportunity automatically, uploads the attachment, and creates one published opportunity. | Covered offline with mocks for detection and processing. Full live test pending. |
 
 ## 6. Known limits and open decisions
 

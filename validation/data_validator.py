@@ -56,6 +56,15 @@ def _validate_dates(
             opportunity[field] = None
             errors.append(_issue(field, "invalid_date", "Expected a real calendar date in YYYY-MM-DD form."))
 
+    for field in ("start_time", "end_time"):
+        value = opportunity.get(field)
+        if value is not None and (
+            not isinstance(value, str)
+            or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]", value)
+        ):
+            opportunity[field] = None
+            warnings.append(_issue(field, "invalid_time", "Expected a local time in HH:MM:SS form."))
+
     start, end, deadline = (dates.get(field) for field in ("start_date", "end_date", "deadline"))
     if start and end and end < start:
         opportunity["start_date"] = opportunity["end_date"] = None

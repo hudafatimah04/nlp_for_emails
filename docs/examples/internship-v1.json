@@ -8,6 +8,8 @@
     "deadline": "2027-05-01",
     "start_date": "2027-06-01",
     "end_date": "2027-07-31",
+    "start_time": null,
+    "end_time": null,
     "location": null,
     "registration_link": "https://example.org/internship/apply",
     "fee": null,
@@ -37,6 +39,8 @@
     "requires_review": false,
     "review_reasons": [],
     "missing_fields": [
+      "start_time",
+      "end_time",
       "location",
       "fee",
       "team_based",

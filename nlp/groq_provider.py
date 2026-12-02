@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from nlp.groq_schema import generation_model, internal_response
 from nlp.inline_media import InlineMedia
 from nlp.llm_errors import GroqExtractionError, GroqQuotaError
-from nlp.llm_prompt import SYSTEM_PROMPT
+from nlp.llm_prompt import GROQ_SYSTEM_PROMPT
 
 DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
 MAX_IMAGES = 3
@@ -33,23 +33,7 @@ MODEL_MAX_COMPLETION_TOKENS = 16_384
 _TRANSIENT = {408, 500, 502, 503, 504}
 logger = logging.getLogger(__name__)
 
-GROQ_PROMPT = SYSTEM_PROMPT + """
-
-For this request, use the supplied claims object with all 15 field arrays.
-Consider every field, and use [] if no source supports it. Set fee to 0
-when registration is explicitly free. Set team_based to false for explicit
-solo participation. Keep prize money, stipends, fees, participant counts,
-dates and academic eligibility separate. Only report min_year or max_year
-when the source states an academic-year eligibility requirement.
-Use separate entries for genuine conflicting values and cite each one.
-Do not invent missing information.
-
-For text and OCR, cite the original line and excerpt using its document ID.
-For direct visual readings, use the submitted visual_id beside the image
-or rendered PDF page instead of a source_id and page_number. If no visual
-parts were submitted, use text evidence exclusively. Keep source_ids as the
-original document IDs, including for documents cited through visual IDs.
-"""
+GROQ_PROMPT = GROQ_SYSTEM_PROMPT
 
 
 def _images(original: InlineMedia) -> Iterator[tuple[int | None, str, bytes]]:
@@ -146,6 +130,7 @@ def _strict_schema(node: Any) -> Any:
 def request_groq(
     model: str, content: str, media: dict[str, InlineMedia],
     timeout_seconds: int, max_attempts: int, before_attempt: Callable[[], None] | None,
+    *, trace: Callable[[str], None] | None = None,
 ) -> str:
     """Run a bounded Groq request without SDK retries or weaker JSON modes."""
     if model != DEFAULT_GROQ_MODEL:
@@ -159,6 +144,9 @@ def request_groq(
         for attempt in range(1, max_attempts + 1):
             if before_attempt is not None:
                 before_attempt()
+            if trace:
+                images = sum(part["type"] == "image_url" for part in body["messages"][1]["content"])
+                trace(f"Calling Groq ({model}) with {images} image part(s), including rendered PDF pages.")
             started = time.monotonic()
             retryable = False
             quota = False

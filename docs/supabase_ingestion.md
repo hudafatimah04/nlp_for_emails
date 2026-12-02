@@ -11,14 +11,14 @@ The live Supabase project already has `ingest_opportunity(p_payload jsonb)`. Thi
 
 The watcher passes the cleaned message and supported attachments to Gemini first, with eligible failures falling back to **Groq**. Only complete, ready opportunities are delivered. Other emails are marked handled. Review and rejected records stay local. The mail body is excluded from the database by default. Use `--include-body` only if the team needs it for review.
 
-The receiver uploads original bytes to a private bucket, then calls an RPC to write the source, opportunity, eligibility, and attachment references together. It uses the Gmail ID for single-opportunity retry protection. Storage and Postgres are separate operations. If a database call fails after upload, a private object may remain. A retry with the same input reuses the same object path. The existing ingestion function creates published rows. The wrapper sets new NLP rows to draft in the same transaction. The live student-facing read policy only exposes published opportunities. Existing statuses are preserved.
+The receiver uploads original bytes to a private bucket, then calls an RPC to write the source, opportunity, eligibility, and attachment references together. It uses the Gmail ID for single-opportunity retry protection. Storage and Postgres are separate operations. If a database call fails after upload, a private object may remain. A retry with the same input reuses the same object path. The existing ingestion function creates published rows. The wrapper publishes new ready NLP rows in the same transaction. The live student-facing read policy only exposes published opportunities. Existing statuses are preserved.
 
 ## Website and backend checks
 
 - Decide whether an opportunity is upcoming, open, closed, or expired before showing it or sending notifications. The NLP does basic calendar validity and date-order checks, and it accepts past dates.
 - Decide the campus timezone and how a date-only deadline expires. The database wrapper uses UTC for the existing timestamp cast. Midnight UTC is only an encoding of the source date, so apply the agreed day-boundary policy before treating it as a cutoff.
 - Apply student eligibility rules for academic year, CGPA, and departments. Treat null as unknown or unstated, and keep zero fee distinct from unknown fee.
-- Decide publication and review behavior, and what students can see. The Edge Function accepts only ready NLP records. The NLP wrapper delivers new records as drafts. The website owns publication.
+- Decide publication and review behavior, and what students can see. The Edge Function accepts only ready NLP records. The NLP wrapper delivers new ready records as published. The website owns expiry and display rules.
 - Generate authorized download links from the stored bucket and object path. Keep the bucket private and Supabase service credentials server-side. The backend maps legacy department codes AIML to CI and DS to CD. IT and other unknown codes still need an agreed mapping.
 - Stage-test a synthetic record with a PDF, verify the database links and authorized download, then retry the same request and confirm it creates no duplicate rows.
 
@@ -38,3 +38,18 @@ The receiver uploads original bytes to a private bucket, then calls an RPC to wr
 - Live follow-up: a selected hackathon created draft opportunity ID 20. Its JPEG was verified in the private bucket under source email ID 11 (attachment ID 4), with no primary attachment selected on the opportunity. A library notice was marked handled locally as Other and created no Supabase source row.
 
 For website downloads, use `attachments.file_name` as the download name, including its original extension, and `attachments.file_type` to identify the format. A PDF uses its original .pdf name; a JPEG uses its original .jpeg or .jpg name. The private object key is an internal reference.
+
+## Publication and scheduling update
+
+The current schema adds nullable `opportunities.start_time` and `opportunities.end_time` (`time without time zone`, interpreted as IST). Version 1.0 JSON includes both fields under `opportunity` in HH:MM:SS form or null. A follow-up migration removes the previously added `event_timezone` column. The migration replaces the delivery wrapper to publish new accepted rows. Existing rows keep their statuses and values on a duplicate delivery.
+
+Deployment verification on 2026-12-02: a rollback test confirmed published Event delivery with times and a timezone. A live replay created opportunity 23 and one source attachment. Opportunity 23 was assigned Event to match the previously reviewed classification. Earlier draft rows were preserved.
+
+## ER diagram handoff
+
+- Add nullable `start_time` and `end_time` to the existing `opportunities` entity. Both use `time without time zone`. The application interprets both as IST.
+- There is no `event_timezone` column in the final schema. Team-size columns were outside this update.
+- There are no new relational entities, keys or relationships in this scheduling update. `opportunities` keeps its existing links to the source email, type and optional attachment.
+- Ready ingestion now creates `published` rows. This uses an existing status value. Ingestion retries retain the existing row and its publication status.
+- The earlier integration added the private `opportunity-attachments` Storage bucket, the `nlp-ingest` Edge Function, and the restricted `ingest_nlp_delivery` database wrapper. They are integration infrastructure and do not add ER entities.
+- The implementation history is in [Supabase migrations](../supabase/migrations/) and the [Edge Function source](../supabase/functions/nlp-ingest/index.ts).
